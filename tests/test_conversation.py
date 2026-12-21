@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components import conversation
 
 from custom_components.hermes_assistant.conversation import (
+    EVENT_TOOL_STARTED,
     HermesConversationEntity,
     _stream_deltas,
 )
@@ -98,6 +99,40 @@ async def test_handle_message_uses_streaming_when_advertised() -> None:
     assert not client.complete_calls
     assert len(client.stream_calls) == 1
     assert chat_log.added[-1].content == "Hello there"
+
+
+class ToolClient(FakeClient):
+    """Stream a reply that starts two tools before its text."""
+
+    async def async_stream_complete(
+        self, messages: list[dict[str, str]], **kwargs: Any
+    ) -> AsyncIterator[str]:
+        on_tool = kwargs["on_tool"]
+        on_tool({"tool": "web_search", "status": "running"})
+        on_tool({"tool": "web_search", "status": "completed"})
+        on_tool({"tool": "web_extract", "status": "running"})
+        yield "Found it"
+
+
+async def test_streaming_fires_an_event_for_each_started_tool() -> None:
+    fired: list[tuple[str, dict[str, Any]]] = []
+    entity = _entity(ToolClient(supports_streaming=True))
+    entity.hass = SimpleNamespace(
+        bus=SimpleNamespace(
+            async_fire=lambda event_type, data: fired.append((event_type, data))
+        )
+    )
+
+    await entity._async_handle_message(_user_input(), FakeChatLog())
+
+    assert [event_type for event_type, _ in fired] == [EVENT_TOOL_STARTED] * 2
+    assert [(data["tool"], data["index"]) for _, data in fired] == [
+        ("web_search", 0),
+        ("web_extract", 1),
+    ]
+    assert fired[0][1]["device_id"] == "device-id"
+    assert fired[0][1]["conversation_id"] == "conversation-id"
+    assert fired[0][1]["agent_id"] == "conversation.hermes"
 
 
 async def test_handle_message_falls_back_and_cleans_spoken_text() -> None:

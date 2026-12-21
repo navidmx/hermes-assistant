@@ -34,6 +34,12 @@ from .transcript import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Fired on the HA bus each time Hermes starts a tool during a streamed reply, so
+# an automation can give feedback that is true ("it is looking something up")
+# instead of a blind timer. `index` is 0 for the first tool of the reply.
+# Data: tool, index, device_id, conversation_id, agent_id.
+EVENT_TOOL_STARTED = "hermes_assistant_tool_started"
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -186,8 +192,26 @@ class HermesConversationEntity(
         max_chars: int,
     ) -> None:
         """Stream a Hermes response into the chat log as deltas arrive."""
+        tools_started = 0
+
+        def _on_tool(payload: dict) -> None:
+            nonlocal tools_started
+            if payload.get("status") != "running":
+                return
+            self.hass.bus.async_fire(
+                EVENT_TOOL_STARTED,
+                {
+                    "tool": str(payload.get("tool") or ""),
+                    "index": tools_started,
+                    "device_id": user_input.device_id,
+                    "conversation_id": chat_log.conversation_id,
+                    "agent_id": user_input.agent_id,
+                },
+            )
+            tools_started += 1
+
         chunks = client.async_stream_complete(
-            messages, session_id=session_id, session_key=session_key
+            messages, session_id=session_id, session_key=session_key, on_tool=_on_tool
         )
         spoke = False
         async for content in chat_log.async_add_delta_content_stream(

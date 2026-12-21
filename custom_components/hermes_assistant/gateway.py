@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -164,8 +165,12 @@ class HermesGatewayClient:
         *,
         session_id: str,
         session_key: str,
+        on_tool: Callable[[dict[str, Any]], None] | None = None,
     ) -> AsyncIterator[str]:
         """Send a complete stateless transcript and stream text deltas back.
+
+        `on_tool` receives each `hermes.tool.progress` payload (tool, status, ...)
+        as it arrives; it must not raise and must not block.
 
         Callers should only use this when
         `GatewayCapabilities.supports_streaming` is true; falling back to
@@ -197,7 +202,9 @@ class HermesGatewayClient:
                         raise HermesConnectionError(
                             f"Hermes returned HTTP {response.status}"
                         )
-                    async for delta in _iter_sse_content_deltas(response.content):
+                    async for delta in _iter_sse_content_deltas(
+                        response.content, on_tool
+                    ):
                         yield delta
         except HermesGatewayError:
             raise
@@ -253,6 +260,7 @@ class HermesGatewayClient:
 
 async def _iter_sse_content_deltas(
     content: aiohttp.StreamReader,
+    on_tool: Callable[[dict[str, Any]], None] | None = None,
 ) -> AsyncIterator[str]:
     """Parse an OpenAI-compatible chat completion SSE stream into text deltas."""
     event_type: str | None = None
@@ -269,8 +277,15 @@ async def _iter_sse_content_deltas(
         data = line[len("data:") :].strip()
         if event_type == "hermes.tool.progress":
             # Hermes emits tool lifecycle metadata as named SSE events. Home
-            # Assistant only consumes assistant text, so leave these events on
-            # the transport without interpreting them as OpenAI chunks.
+            # Assistant only consumes assistant text, so these never become
+            # OpenAI chunks; a caller may still want to know a tool started.
+            if on_tool is not None:
+                # Progress is best effort: a bad frame or a failing listener
+                # must never break the spoken reply.
+                with contextlib.suppress(Exception):
+                    payload = json.loads(data)
+                    if isinstance(payload, dict):
+                        on_tool(payload)
             continue
         if event_type not in {None, "message"}:
             raise HermesProtocolError(

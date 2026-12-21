@@ -319,6 +319,66 @@ async def test_stream_complete_ignores_hermes_tool_progress_events() -> None:
     assert chunks == ["Found it"]
 
 
+def _tool_stream_session() -> FakeSession:
+    return FakeSession(
+        FakeResponse(200, capabilities(chat_completions_streaming=True)),
+        FakeStreamResponse(
+            200,
+            [
+                b"event: hermes.tool.progress\n",
+                b'data: {"tool":"web_search","status":"running"}\n',
+                b"\n",
+                b"event: hermes.tool.progress\n",
+                b"data: not-json\n",
+                b"\n",
+                b"event: hermes.tool.progress\n",
+                b'data: {"tool":"web_search","status":"completed"}\n',
+                b"\n",
+                b'data: {"choices":[{"delta":{"content":"Found it"}}]}\n',
+                b"data: [DONE]\n",
+            ],
+        ),
+    )
+
+
+async def test_stream_complete_reports_tool_progress_to_callback() -> None:
+    client = HermesGatewayClient(
+        _tool_stream_session(), "http://hermes:8642", "secret", timeout=10
+    )
+    seen: list[dict[str, Any]] = []
+
+    chunks = [
+        chunk
+        async for chunk in client.async_stream_complete(
+            [], session_id="a", session_key="a", on_tool=seen.append
+        )
+    ]
+
+    assert chunks == ["Found it"]
+    assert [(item["tool"], item["status"]) for item in seen] == [
+        ("web_search", "running"),
+        ("web_search", "completed"),
+    ]
+
+
+async def test_stream_complete_survives_a_raising_tool_callback() -> None:
+    client = HermesGatewayClient(
+        _tool_stream_session(), "http://hermes:8642", "secret", timeout=10
+    )
+
+    def broken(payload: dict[str, Any]) -> None:
+        raise ValueError("listener failed")
+
+    chunks = [
+        chunk
+        async for chunk in client.async_stream_complete(
+            [], session_id="a", session_key="a", on_tool=broken
+        )
+    ]
+
+    assert chunks == ["Found it"]
+
+
 async def test_stream_complete_rejects_unknown_named_event() -> None:
     session = FakeSession(
         FakeResponse(200, capabilities(chat_completions_streaming=True)),
