@@ -74,6 +74,15 @@ complete response, such as when matching code fences. SSE comments and Hermes
 tool-progress events are transport metadata and are not added to the Home
 Assistant conversation.
 
+Each time Hermes starts a tool during a streamed reply, the integration fires a
+`hermes_assistant_tool_started` event on the Home Assistant bus. Its data is
+`tool` (the tool name), `index` (0 for the first tool of the reply),
+`device_id` (the voice device, or null for typed requests), `conversation_id`
+and `agent_id`. An automation can use it for feedback that is true to what is
+happening, such as a short tone on the room's speaker once a lookup has
+actually started, instead of a timer that fires on every slow reply. Nothing
+listens by default, and a reply that uses no tool fires nothing.
+
 ## Memory scoping
 
 Hermes distinguishes short-lived transcript continuity from long-term memory:

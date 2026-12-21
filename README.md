@@ -14,6 +14,9 @@ Assistant Voice devices.
 - Provides voice-focused prompt, timeout, and spoken-response controls.
 - Makes gateway connectivity and readiness available for monitoring and
   automations.
+- Fires a `hermes_assistant_tool_started` event when Hermes starts a tool during
+  a reply, so automations can give "working on it" feedback only when it is
+  true.
 - Lets you update the gateway address and credentials without removing the
   integration.
 - Adds downloadable diagnostics and a Hermes summary to Home Assistant's System
